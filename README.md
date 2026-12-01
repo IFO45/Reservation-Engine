@@ -5,6 +5,7 @@ A backend API for flash-sale ticket reservations that never oversells inventory 
 
 **Results:** 0 oversells across 1,000 concurrent hold requests for 20 seats (a naive implementation oversold by 257-845 seats in the same test), and about 1,900 req/s on the hold endpoint with a p95 of 80 ms, roughly 3.4x an atomic-PostgreSQL baseline on the same machine. See [Benchmarks](#benchmarks) for method and caveats.
 
+**Live demo:** https://reservation-engine.onrender.com/demo (API docs at `/docs`). The free host sleeps when idle, so the first load can take about a minute.
 ## Features
 
 - **Atomic inventory counter.** A Redis Lua script checks and decrements available seats in one indivisible step, so concurrent requests can never both claim the last seat. Requests that lose are rejected without touching PostgreSQL.

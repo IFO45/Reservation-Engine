@@ -1,0 +1,67 @@
+# Production-style stack for a small VPS: automatic HTTPS via Caddy, no database
+# or Redis ports exposed to the internet.
+#
+#   export DOMAIN=demo.example.com
+#   export POSTGRES_PASSWORD='a-long-random-password'
+#   docker compose -f docker-compose.prod.yml up --build -d
+#
+# DOMAIN must already point at the server's IP address.
+services:
+  api:
+    build: .
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log
+    environment:
+      DATABASE_URL: postgresql://engine_user:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/reservation_db
+      REDIS_URL: redis://redis:6379/0
+      DEMO_MODE: "1"
+      DB_POOL_MIN: "5"
+      DB_POOL_MAX: "30"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: engine_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: reservation_db
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U engine_user -d reservation_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redisdata:/data
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:

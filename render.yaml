@@ -1,0 +1,40 @@
+# Render Blueprint: one web service (built from the repo's Dockerfile),
+# a Postgres database and a Key Value (Redis-compatible) instance.
+# Validate before use: https://render.com/schema/render.yaml.json
+# The app applies init.sql by itself on first start and runs in demo mode.
+services:
+  - type: web
+    name: reservation-engine
+    runtime: docker
+    plan: free
+    dockerCommand: uvicorn app.main:app --host 0.0.0.0 --port 10000 --no-access-log
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: reservation-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: reservation-cache
+          property: connectionString
+      - key: DEMO_MODE
+        value: "1"
+      - key: DB_POOL_MIN
+        value: "2"
+      - key: DB_POOL_MAX
+        value: "10"
+      - key: REDIS_MAX_CONNECTIONS
+        value: "50"
+
+  - type: keyvalue
+    name: reservation-cache
+    plan: free
+    ipAllowList: []
+
+databases:
+  - name: reservation-db
+    plan: free

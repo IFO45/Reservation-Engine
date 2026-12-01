@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reservation Engine – Live Demo</title>
+<style>
+  :root {
+    --bg: #fafaf9; --fg: #1c1917; --muted: #57534e; --card: #ffffff; --border: #e7e5e4;
+    --accent: #1d4ed8; --accent-fg: #ffffff; --ok: #15803d; --warn: #b45309; --bad: #b91c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c0a09; --fg: #f5f5f4; --muted: #a8a29e; --card: #1c1917; --border: #292524;
+      --accent: #60a5fa; --accent-fg: #0c0a09; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5;
+  }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  p { margin: 8px 0; color: var(--muted); }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 20px; margin-top: 16px;
+  }
+  .counter { text-align: center; }
+  .counter .label { color: var(--muted); font-size: 0.9rem; }
+  .counter .value { font-size: 4rem; font-weight: 700; line-height: 1.1; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  button {
+    flex: 1 1 160px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); color: var(--fg); font-size: 1rem; cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  #result { min-height: 3em; margin: 0; color: var(--fg); }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  small { color: var(--muted); display: block; margin-top: 12px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Reservation Engine – live demo</h1>
+  <p>
+    A few seats are on sale. Press <strong>Simulate 200 buyers</strong> to send 200 purchase
+    attempts at once and watch the system grant exactly as many seats as exist, never more.
+    The counter is read from Redis; every granted hold is also recorded in PostgreSQL.
+  </p>
+
+  <section class="card counter" aria-live="polite">
+    <div class="label">Seats left</div>
+    <div class="value" id="seats">–</div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <button class="primary" id="simulate">Simulate 200 buyers</button>
+      <button id="hold">Hold 1 seat</button>
+      <button id="reset">Reset demo</button>
+    </div>
+    <p id="result" aria-live="polite"></p>
+    <small>
+      Requests are sent from your browser, so how many run in parallel depends on your connection.
+      The automated test suite sends 1,000 simultaneous requests from a dedicated client.
+      Holds expire after 10 minutes and return to the pool.
+    </small>
+  </section>
+
+  <p>
+    <a href="/docs">API documentation</a> ·
+    <a href="https://github.com/IFO45/Reservation-Engine">Source code</a>
+  </p>
+</main>
+
+<script>
+  const EVENT_ID = new URLSearchParams(location.search).get('event') ||
+    'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+  const $ = (id) => document.getElementById(id);
+  const buttons = ['simulate', 'hold', 'reset'].map($);
+
+  function say(text, cls) {
+    const el = $('result');
+    el.textContent = text;
+    el.className = cls || '';
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch(`/api/events/${EVENT_ID}/availability`);
+      if (res.ok) {
+        $('seats').textContent = (await res.json()).seats_available;
+      } else {
+        $('seats').textContent = '?';
+      }
+    } catch (e) {
+      $('seats').textContent = '?';
+    }
+  }
+
+  async function holdSeat() {
+    const res = await fetch('/api/reservations/hold', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event_id: EVENT_ID, user_id: crypto.randomUUID(), seats: 1 }),
+    });
+    return res.status;
+  }
+
+  function setBusy(busy) { buttons.forEach((b) => { b.disabled = busy; }); }
+
+  $('hold').addEventListener('click', async () => {
+    setBusy(true);
+    try {
+      const status = await holdSeat();
+      if (status === 201) say('Seat held. The hold lasts 10 minutes.', 'ok');
+      else if (status === 409) say('Sold out.', 'warn');
+      else say(`Unexpected response: ${status}`, 'bad');
+    } catch (e) {
+      say('Request failed. Is the server reachable?', 'bad');
+    }
+    await refresh();
+    setBusy(false);
+  });
+
+  $('simulate').addEventListener('click', async () => {
+    const total = 200;
+    setBusy(true);
+    say('Sending requests...');
+    const started = performance.now();
+    const statuses = await Promise.all(
+      Array.from({ length: total }, () => holdSeat().catch(() => 'error'))
+    );
+    const ms = Math.round(performance.now() - started);
+    const granted = statuses.filter((s) => s === 201).length;
+    const soldOut = statuses.filter((s) => s === 409).length;
+    const errors = total - granted - soldOut;
+    say(
+      `Sent ${total} requests in ${ms} ms: ${granted} granted, ${soldOut} sold out, ${errors} errors.`,
+      errors ? 'bad' : 'ok'
+    );
+    await refresh();
+    setBusy(false);
+  });
+
+  $('reset').addEventListener('click', async () => {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/demo/reset', { method: 'POST' });
+      if (res.ok) say('Demo reset.', 'ok');
+      else if (res.status === 429) say('Reset was just used. Try again in a few seconds.', 'warn');
+      else if (res.status === 404) say('Reset is disabled on this server.', 'warn');
+      else say(`Unexpected response: ${res.status}`, 'bad');
+    } catch (e) {
+      say('Request failed. Is the server reachable?', 'bad');
+    }
+    await refresh();
+    setBusy(false);
+  });
+
+  refresh();
+  setInterval(refresh, 1000);
+</script>
+</body>
+</html>

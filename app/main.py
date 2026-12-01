@@ -38,6 +38,8 @@ if os.getenv("ENABLE_BENCH_ROUTES") == "1":
     from app.bench_routes import router as bench_router
     app.include_router(bench_router)
 
+from app.demo import router as demo_router
+app.include_router(demo_router)
 # ---------------------------------------------------------------------------
 # Phase 1: temporary hold
 # ---------------------------------------------------------------------------
